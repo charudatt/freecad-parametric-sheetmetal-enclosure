@@ -1,0 +1,248 @@
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+doc = App.ActiveDocument if App.ActiveDocument else App.newDocument("Flush_Enclosure_260x140x62")
+
+# Clear existing objects so you can re-run cleanly after editing spreadsheet values
+for obj in doc.Objects:
+    if obj.Name != "Params":
+        doc.removeObject(obj.Name)
+
+# ==========================================
+# 1. EDITABLE PARAMETERS SPREADSHEET
+# ==========================================
+sheet = doc.getObject("Params")
+if sheet is None:
+    sheet = doc.addObject("Spreadsheet::Sheet", "Params")
+    params = [
+        ("A1", "Parameter", "B1", "Value_mm", "C1", "Notes"),
+        ("A2", "Width", "B2", 260.0, "C2", "Outer Length / Width (26 cm)"),
+        ("A3", "Depth", "B3", 140.0, "C3", "Outer Depth - Flush front & back (14 cm)"),
+        ("A4", "Height", "B4", 62.0, "C4", "Outer Height (6.2 cm - clears 56.34mm ILI9488 PCB)"),
+        ("A5", "Thickness", "B5", 0.8, "C5", "0.8 mm MS Steel sheet thickness"),
+        ("A6", "Fit_Clearance", "B6", 0.3, "C6", "Sliding clearance per side"),
+        ("A7", "Screw_Dia", "B7", 3.2, "C7", "M3 clearance hole diameter"),
+        ("A8", "Vent_Len", "B8", 18.0, "C8", "Side ventilation slot length"),
+        ("A9", "Vent_H", "B9", 3.0, "C9", "Side ventilation slot height"),
+        # Front Panel Cutouts & LCD Mounting Holes
+        ("A10", "LCD_Win_W", "B10", 74.5, "C10", "3.5in ILI9488 viewing window width"),
+        ("A11", "LCD_Win_H", "B11", 49.5, "C11", "3.5in ILI9488 viewing window height"),
+        ("A12", "LCD_X_Center", "B12", 95.0, "C12", "LCD center X from left edge"),
+        ("A13", "LCD_Mount_Pitch_X", "B13", 91.4, "C13", "ILI9488 horizontal M3 hole pitch (91.4 mm)"),
+        ("A14", "LCD_Mount_Pitch_Z", "B14", 49.8, "C14", "ILI9488 vertical M3 hole pitch (49.8 mm)"),
+        ("A15", "Enc_Dia", "B15", 7.2, "C15", "Rotary encoder bushing hole (7mm thread)"),
+        ("A16", "Enc_X_Center", "B16", 195.0, "C16", "Rotary encoder center X from left edge"),
+        # Rear Panel Cutouts (Left to Right)
+        ("A17", "SO239_Center_Dia", "B17", 16.0, "C17", "SO-239 5/8in center bore (16 mm)"),
+        ("A18", "SO239_Flange_Pitch", "B18", 18.0, "C18", "SO-239 4-hole flange pitch (18x18 mm)"),
+        ("A19", "SO239_X_Center", "B19", 40.0, "C19", "SO-239 center X from left edge"),
+        ("A20", "DB9_X_Center", "B20", 105.0, "C20", "9-pin D-Sub (DE-9) center X from left edge"),
+        ("A21", "DB9_Mount_Pitch", "B21", 24.99, "C21", "Standard DE-9 mounting hole pitch (24.99 mm)"),
+        ("A22", "USBA_X_Center", "B22", 165.0, "C22", "Panel-mount USB-A center X from left edge"),
+        ("A23", "USBA_W", "B23", 15.0, "C23", "USB Type-A panel cutout width (15.0 mm)"),
+        ("A24", "USBA_H", "B24", 7.5, "C24", "USB Type-A panel cutout height (7.5 mm)"),
+        ("A25", "USBA_Mount_Pitch", "B25", 22.0, "C25", "USB-A flange screw hole pitch (22.0 mm)"),
+        ("A26", "DC_Jack_Dia", "B26", 8.0, "C26", "Panel-mount DC barrel socket hole (8 mm)"),
+        ("A27", "DC_Jack_X_Center", "B27", 220.0, "C27", "DC socket center X from left edge"),
+    ]
+    for cp, vp, cv, vv, cd, vd in params:
+        sheet.set(cp, str(vp))
+        sheet.set(cv, str(vv))
+        sheet.set(cd, str(vd))
+
+doc.recompute()
+
+# Read variables from spreadsheet
+W = float(sheet.get("B2"))
+D = float(sheet.get("B3"))
+H = float(sheet.get("B4"))
+T = float(sheet.get("B5"))
+Clearance = float(sheet.get("B6"))
+Screw_R = float(sheet.get("B7")) / 2.0
+Vent_L = float(sheet.get("B8"))
+Vent_H = float(sheet.get("B9"))
+
+LCD_W = float(sheet.get("B10"))
+LCD_H = float(sheet.get("B11"))
+LCD_X = float(sheet.get("B12"))
+LCD_Pitch_X = float(sheet.get("B13"))
+LCD_Pitch_Z = float(sheet.get("B14"))
+Enc_R = float(sheet.get("B15")) / 2.0
+Enc_X = float(sheet.get("B16"))
+
+SO239_R = float(sheet.get("B17")) / 2.0
+SO239_Pitch = float(sheet.get("B18"))
+SO239_X = float(sheet.get("B19"))
+DB9_X = float(sheet.get("B20"))
+DB9_Pitch = float(sheet.get("B21"))
+USBA_X = float(sheet.get("B22"))
+USBA_W = float(sheet.get("B23"))
+USBA_H = float(sheet.get("B24"))
+USBA_Pitch = float(sheet.get("B25"))
+DC_R = float(sheet.get("B26")) / 2.0
+DC_X = float(sheet.get("B27"))
+
+def make_vent_slot(x_pos, y_center, z_center, length, height, cut_depth):
+    r = height / 2.0
+    straight = max(0.1, length - height)
+    p1 = App.Vector(x_pos, y_center - straight/2.0, z_center + r)
+    p2 = App.Vector(x_pos, y_center + straight/2.0, z_center + r)
+    p3 = App.Vector(x_pos, y_center + straight/2.0, z_center - r)
+    p4 = App.Vector(x_pos, y_center - straight/2.0, z_center - r)
+    arc1_mid = App.Vector(x_pos, y_center + straight/2.0 + r, z_center)
+    arc2_mid = App.Vector(x_pos, y_center - straight/2.0 - r, z_center)
+    wire = Part.Wire([
+        Part.makeLine(p1, p2),
+        Part.Arc(p2, arc1_mid, p3).toShape(),
+        Part.makeLine(p3, p4),
+        Part.Arc(p4, arc2_mid, p1).toShape()
+    ])
+    return Part.Face(wire).extrude(App.Vector(cut_depth, 0, 0))
+
+def make_db9_cutout(x_center, y_start, z_center, extrude_y):
+    w_top = 19.5 / 2.0
+    w_bot = 17.5 / 2.0
+    h_half = 11.4 / 2.0
+    pts = [
+        App.Vector(x_center - w_top, y_start, z_center + h_half),
+        App.Vector(x_center + w_top, y_start, z_center + h_half),
+        App.Vector(x_center + w_bot, y_start, z_center - h_half),
+        App.Vector(x_center - w_bot, y_start, z_center - h_half),
+        App.Vector(x_center - w_top, y_start, z_center + h_half),
+    ]
+    wire = Part.Wire(Part.makePolygon(pts))
+    return Part.Face(wire).extrude(App.Vector(0, extrude_y, 0))
+
+# ==========================================
+# 2. BUILD FLUSH TOP COVER (Inverted U-Channel)
+# ==========================================
+outer_box = Part.makeBox(W, D, H, App.Vector(0, 0, 0))
+inner_cut = Part.makeBox(W - 2*T, D + 2.0, H - T + 1.0, App.Vector(T, -1.0, -1.0))
+top_cover_shape = outer_box.cut(inner_cut)
+
+# Side ventilation slots (2 rows x 2 columns near rear)
+for vy in [22.0, 44.0]:
+    for vz in [H - 12.0, H - 20.0]:
+        top_cover_shape = top_cover_shape.cut(make_vent_slot(-1.0, vy, vz, Vent_L, Vent_H, W + 2.0))
+
+# Side M3 mounting holes
+hole_y_positions = [15.0, D - 15.0]
+hole_z = 9.0
+for hy in hole_y_positions:
+    cyl = Part.makeCylinder(Screw_R, W + 2.0, App.Vector(-1.0, hy, hole_z), App.Vector(1, 0, 0))
+    top_cover_shape = top_cover_shape.cut(cyl)
+
+top_obj = doc.addObject("Part::Feature", "Top_Cover")
+top_obj.Shape = top_cover_shape
+if App.GuiUp:
+    top_obj.ViewObject.ShapeColor = (0.28, 0.30, 0.32)
+
+# ==========================================
+# 3. BUILD BASE CHASSIS + PANEL CUTOUTS
+# ==========================================
+base_x0 = T + Clearance
+base_W = W - 2 * (T + Clearance)
+base_H = H - T - Clearance
+panel_Z_mid = base_H / 2.0
+flange_H = 18.0
+
+base_outer_box = Part.makeBox(base_W, D, flange_H, App.Vector(base_x0, 0, 0))
+base_inner_cut = Part.makeBox(base_W - 2*T, D + 2.0, flange_H, App.Vector(base_x0 + T, -1.0, T))
+base_tray = base_outer_box.cut(base_inner_cut)
+
+rear_panel = Part.makeBox(base_W, T, base_H, App.Vector(base_x0, 0, 0))
+front_panel = Part.makeBox(base_W, T, base_H, App.Vector(base_x0, D - T, 0))
+base_chassis_shape = base_tray.fuse([rear_panel, front_panel]).removeSplitter()
+
+# Matching side M3 mounting holes
+for hy in hole_y_positions:
+    cyl = Part.makeCylinder(Screw_R, W + 2.0, App.Vector(-1.0, hy, hole_z), App.Vector(1, 0, 0))
+    base_chassis_shape = base_chassis_shape.cut(cyl)
+
+# --- FRONT PANEL CUTOUTS (at Y = D - T) ---
+lcd_cut = Part.makeBox(
+    LCD_W, T + 4.0, LCD_H,
+    App.Vector(LCD_X - LCD_W/2.0, D - T - 2.0, panel_Z_mid - LCD_H/2.0)
+)
+base_chassis_shape = base_chassis_shape.cut(lcd_cut)
+
+for dx in [-LCD_Pitch_X / 2.0, LCD_Pitch_X / 2.0]:
+    for dz in [-LCD_Pitch_Z / 2.0, LCD_Pitch_Z / 2.0]:
+        lcd_mount_hole = Part.makeCylinder(
+            Screw_R, T + 4.0,
+            App.Vector(LCD_X + dx, D - T - 2.0, panel_Z_mid + dz),
+            App.Vector(0, 1, 0)
+        )
+        base_chassis_shape = base_chassis_shape.cut(lcd_mount_hole)
+
+enc_cut = Part.makeCylinder(
+    Enc_R, T + 4.0,
+    App.Vector(Enc_X, D - T - 2.0, panel_Z_mid),
+    App.Vector(0, 1, 0)
+)
+enc_key_cut = Part.makeCylinder(
+    1.6, T + 4.0,
+    App.Vector(Enc_X, D - T - 2.0, panel_Z_mid - 7.0),
+    App.Vector(0, 1, 0)
+)
+base_chassis_shape = base_chassis_shape.cut(enc_cut).cut(enc_key_cut)
+
+# --- REAR PANEL CUTOUTS (at Y = 0, Left to Right) ---
+so239_main = Part.makeCylinder(
+    SO239_R, T + 4.0,
+    App.Vector(SO239_X, -2.0, panel_Z_mid),
+    App.Vector(0, 1, 0)
+)
+base_chassis_shape = base_chassis_shape.cut(so239_main)
+half_p = SO239_Pitch / 2.0
+for dx in [-half_p, half_p]:
+    for dz in [-half_p, half_p]:
+        flange_hole = Part.makeCylinder(
+            Screw_R, T + 4.0,
+            App.Vector(SO239_X + dx, -2.0, panel_Z_mid + dz),
+            App.Vector(0, 1, 0)
+        )
+        base_chassis_shape = base_chassis_shape.cut(flange_hole)
+
+db9_body = make_db9_cutout(DB9_X, -2.0, panel_Z_mid, T + 4.0)
+base_chassis_shape = base_chassis_shape.cut(db9_body)
+for dx in [-DB9_Pitch / 2.0, DB9_Pitch / 2.0]:
+    db9_hole = Part.makeCylinder(
+        Screw_R, T + 4.0,
+        App.Vector(DB9_X + dx, -2.0, panel_Z_mid),
+        App.Vector(0, 1, 0)
+    )
+    base_chassis_shape = base_chassis_shape.cut(db9_hole)
+
+usba_body = Part.makeBox(
+    USBA_W, T + 4.0, USBA_H,
+    App.Vector(USBA_X - USBA_W/2.0, -2.0, panel_Z_mid - USBA_H/2.0)
+)
+base_chassis_shape = base_chassis_shape.cut(usba_body)
+for dx in [-USBA_Pitch / 2.0, USBA_Pitch / 2.0]:
+    usba_hole = Part.makeCylinder(
+        Screw_R, T + 4.0,
+        App.Vector(USBA_X + dx, -2.0, panel_Z_mid),
+        App.Vector(0, 1, 0)
+    )
+    base_chassis_shape = base_chassis_shape.cut(usba_hole)
+
+dc_cut = Part.makeCylinder(
+    DC_R, T + 4.0,
+    App.Vector(DC_X, -2.0, panel_Z_mid),
+    App.Vector(0, 1, 0)
+)
+base_chassis_shape = base_chassis_shape.cut(dc_cut)
+
+base_obj = doc.addObject("Part::Feature", "Base_Chassis")
+base_obj.Shape = base_chassis_shape
+if App.GuiUp:
+    base_obj.ViewObject.ShapeColor = (0.88, 0.89, 0.90)
+
+doc.recompute()
+if App.GuiUp:
+    Gui.SendMsgToActiveView("ViewFit")
+    Gui.activeDocument().activeView().viewIsometric()
+
+print("Flush rectangular 260x140x62 mm enclosure with editable Params spreadsheet generated!")
